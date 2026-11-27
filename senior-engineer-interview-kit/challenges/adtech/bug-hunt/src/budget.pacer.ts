@@ -1,10 +1,9 @@
 import { AttributionRepository } from "./attribution.repository";
 import type { CampaignBudget, PacingResult, SpendEvent } from "./types";
-
 export class BudgetPacer {
-  constructor(private readonly repository: AttributionRepository) {}
+  constructor(private readonly repository: AttributionRepository) { }
 
-  process(event: SpendEvent): PacingResult {
+  process(event: SpendEvent, idempotentKey?: string): PacingResult {
     const campaign = this.repository.findCampaign(event.campaignId);
     if (!campaign) {
       return this.reject(event, "unknown_campaign");
@@ -24,6 +23,10 @@ export class BudgetPacer {
       return this.reject(event, "insufficient_daily_budget", campaign);
     }
 
+    // if(campaign.lastSpendEventId === event.eventId) {
+    //   return this.reject(event, "duplicate_event", campaign);
+    // }
+
     campaign.spentTodayMinor += event.costMinor;
 
     if (this.repository.hasProcessedEvent(event.eventId)) {
@@ -32,6 +35,12 @@ export class BudgetPacer {
 
     this.repository.markProcessed(event.eventId);
     this.repository.saveCampaign(campaign);
+
+    if (campaign.timezoneOffsetMinutes) {
+      this.resetIfNewDay(campaign, event.occurredAt);
+    }
+
+
 
     return {
       accepted: true,
@@ -59,7 +68,9 @@ export class BudgetPacer {
         return this.reject(event, "insufficient_daily_budget", campaign);
       }
 
-      return this.applySpendWithoutRechecking(event);
+      const processed = this.process(event)
+
+      return processed;
     });
   }
 
